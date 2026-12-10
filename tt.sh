@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 
-set -Eeuo pipefail
+set -uo pipefail
 
 OUTPUT_DIR="$HOME/Videos/TikTok"
+SOCKET_TIMEOUT=60
+DOWNLOAD_RETRIES=10
+EXTRACTOR_RETRIES=5
+FRAGMENT_RETRIES=10
+RETRY_SLEEP=2
 
 check_dependencies() {
     local missing=()
@@ -14,52 +19,96 @@ check_dependencies() {
     done
 
     if (("${#missing[@]}" > 0)); then
-        echo "Missing dependencies: ${missing[*]}"
-        echo "Please install yt-dlp and ffmpeg first."
-        exit 1
+        echo "[ERROR] Missing dependencies: ${missing[*]}"
+        echo "Install yt-dlp and ffmpeg before running this script."
+        return 1
+    fi
+
+    return 0
+}
+
+run_download() {
+    local mode="$1"
+    local url="$2"
+    shift 2
+
+    echo
+    echo "[INFO] Starting $mode download..."
+    echo "[INFO] Output directory: $OUTPUT_DIR"
+    echo "[INFO] Network timeout: $SOCKET_TIMEOUT seconds"
+    echo "[INFO] Download retries: $DOWNLOAD_RETRIES"
+
+    if yt-dlp \
+        --socket-timeout "$SOCKET_TIMEOUT" \
+        --retries "$DOWNLOAD_RETRIES" \
+        --extractor-retries "$EXTRACTOR_RETRIES" \
+        --fragment-retries "$FRAGMENT_RETRIES" \
+        --retry-sleep "$RETRY_SLEEP" \
+        "$@" \
+        "$url"; then
+        echo
+        echo "[SUCCESS] Download completed."
+        echo "[INFO] Saved to: $OUTPUT_DIR"
+        return 0
+    else
+        local status=$?
+        echo
+        echo "[ERROR] Download failed with exit code $status."
+        echo "[INFO] Check your internet connection and try again."
+        return "$status"
     fi
 }
 
 download_video() {
     local url
 
-    read -r -p "TikTok URL: " url
-    [[ -z "$url" ]] && return
+    read -r -p "Paste TikTok URL: " url
+    [[ -z "$url" ]] && return 0
 
-    mkdir -p "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR" || {
+        echo "[ERROR] Could not create output directory."
+        return 1
+    }
 
-    yt-dlp \
+    run_download "video" "$url" \
         --format "bv*+ba/b" \
         --merge-output-format mp4 \
         --remux-video mp4 \
-        --output "$OUTPUT_DIR/%(title).150B.%(ext)s" \
-        "$url"
+        --output "$OUTPUT_DIR/%(title).150B.%(ext)s"
 }
 
 download_audio() {
     local url
 
-    read -r -p "TikTok URL: " url
-    [[ -z "$url" ]] && return
+    read -r -p "Paste TikTok URL: " url
+    [[ -z "$url" ]] && return 0
 
-    mkdir -p "$OUTPUT_DIR"
+    mkdir -p "$OUTPUT_DIR" || {
+        echo "[ERROR] Could not create output directory."
+        return 1
+    }
 
-    yt-dlp \
+    run_download "audio" "$url" \
         --extract-audio \
         --audio-format mp3 \
         --audio-quality 0 \
-        --output "$OUTPUT_DIR/%(title).150B.%(ext)s" \
-        "$url"
+        --output "$OUTPUT_DIR/%(title).150B.%(ext)s"
 }
 
 change_output_dir() {
     local new_dir
 
-    read -r -p "Output directory [$OUTPUT_DIR]: " new_dir
+    read -r -p "Custom output directory [$OUTPUT_DIR]: " new_dir
+
     if [[ -n "$new_dir" ]]; then
-        OUTPUT_DIR="${new_dir/#\~/$HOME}"
-        mkdir -p "$OUTPUT_DIR"
-        echo "Output directory set to: $OUTPUT_DIR"
+        new_dir="${new_dir/#\~/$HOME}"
+        if mkdir -p "$new_dir"; then
+            OUTPUT_DIR="$new_dir"
+            echo "[INFO] Output directory set to: $OUTPUT_DIR"
+        else
+            echo "[ERROR] Could not create output directory."
+            return 1
+        fi
     fi
 }
 
@@ -69,34 +118,39 @@ pause() {
 }
 
 main() {
-    check_dependencies
+    if ! check_dependencies; then
+        exit 1
+    fi
 
     while true; do
         clear
-        echo "=============================="
-        echo "      TikTok Downloader"
-        echo "=============================="
-        echo "Output: $OUTPUT_DIR"
+        echo "================================"
+        echo "        TIKTOK DOWNLOADER"
+        echo "================================"
         echo
-        echo "[1] Download Video (MP4)"
-        echo "[2] Download Audio (MP3)"
-        echo "[3] Change Output Directory"
-        echo "[0] Exit"
+        echo "Output directory: $OUTPUT_DIR"
+        echo
+        echo "Select download mode:"
+        echo
+        echo " [1] Download Video (Best Quality)"
+        echo " [2] Download Audio (MP3)"
+        echo " [3] Custom Output Directory"
+        echo " [0] Exit"
         echo
 
         read -r -p "Choose an option: " choice
 
         case "$choice" in
             1)
-                download_video
+                download_video || true
                 pause
                 ;;
             2)
-                download_audio
+                download_audio || true
                 pause
                 ;;
             3)
-                change_output_dir
+                change_output_dir || true
                 pause
                 ;;
             0)
@@ -104,7 +158,7 @@ main() {
                 exit 0
                 ;;
             *)
-                echo "Invalid option."
+                echo "[ERROR] Invalid option."
                 pause
                 ;;
         esac
