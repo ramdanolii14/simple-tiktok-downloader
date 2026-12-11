@@ -3,11 +3,14 @@
 set -uo pipefail
 
 OUTPUT_DIR="$HOME/Videos/TikTok"
+
+# Network settings
 SOCKET_TIMEOUT=60
-DOWNLOAD_RETRIES=10
+DOWNLOAD_RETRIES=5
 EXTRACTOR_RETRIES=5
 FRAGMENT_RETRIES=10
-RETRY_SLEEP=2
+REQUEST_DELAY=2
+RETRY_SLEEP="exp=5:60"
 
 check_dependencies() {
     local missing=()
@@ -37,13 +40,19 @@ run_download() {
     echo "[INFO] Output directory: $OUTPUT_DIR"
     echo "[INFO] Network timeout: $SOCKET_TIMEOUT seconds"
     echo "[INFO] Download retries: $DOWNLOAD_RETRIES"
+    echo "[INFO] Request delay: $REQUEST_DELAY seconds"
+    echo "[INFO] Retry delay: exponential, 5 to 60 seconds"
+    echo
 
     if yt-dlp \
         --socket-timeout "$SOCKET_TIMEOUT" \
         --retries "$DOWNLOAD_RETRIES" \
         --extractor-retries "$EXTRACTOR_RETRIES" \
         --fragment-retries "$FRAGMENT_RETRIES" \
-        --retry-sleep "$RETRY_SLEEP" \
+        --retry-sleep "http:$RETRY_SLEEP" \
+        --retry-sleep "extractor:$RETRY_SLEEP" \
+        --retry-sleep "fragment:$RETRY_SLEEP" \
+        --sleep-requests "$REQUEST_DELAY" \
         "$@" \
         "$url"; then
         echo
@@ -54,7 +63,14 @@ run_download() {
         local status=$?
         echo
         echo "[ERROR] Download failed with exit code $status."
-        echo "[INFO] Check your internet connection and try again."
+
+        echo "[INFO] Possible causes:"
+        echo "  - TikTok did not respond before the timeout."
+        echo "  - TikTok temporarily limited requests from your connection."
+        echo "  - Your network or DNS connection is unstable."
+        echo
+        echo "[INFO] Wait a few minutes before trying the same URL again."
+        echo "[INFO] Repeated retries cannot fix a connection that remains blocked or unreachable."
         return "$status"
     fi
 }
